@@ -76,42 +76,61 @@ def _fetch_posts_batch(
 
 
 def _fetch_comments_for_post(
-    client: Any, post_id: str, *, page_size: int = 500
+    client: Any,
+    post_id: str,
+    *,
+    page_size: int,
+    max_depth: int,
+    max_comments: int,
 ) -> list[dict[str, Any]]:
     comments: list[dict[str, Any]] = []
-    seen_ids: set[str] = set()
-    for link_id in {post_id, f"t3_{post_id}"}:
-        start = 0
-        while True:
-            response = (
-                client.table("comments")
-                .select("*")
-                .eq("link_id", link_id)
-                .order("created_utc", desc=False)
-                .range(start, start + page_size - 1)
-                .execute()
-            )
-            data = getattr(response, "data", None)
-            if data is None and isinstance(response, dict):
-                data = response.get("data")
-            batch = data or []
-            for row in batch:
-                cid = row.get("id")
-                if isinstance(cid, str) and cid not in seen_ids:
-                    seen_ids.add(cid)
-                    comments.append(row)
-            if len(batch) < page_size:
-                break
-            start += page_size
+    after_created: str | None = None
+    after_id: str | None = None
+    while len(comments) < max_comments:
+        limit = min(page_size, max_comments - len(comments))
+        payload = {
+            "p_link_id": post_id,
+            "p_after_created": after_created,
+            "p_after_id": after_id,
+            "p_limit": limit,
+            "p_max_depth": max_depth,
+        }
+        response = client.rpc("fetch_comments_page", payload).execute()
+        data = getattr(response, "data", None)
+        if data is None and isinstance(response, dict):
+            data = response.get("data")
+        batch = data or []
+        if not batch:
+            break
+        comments.extend(batch)
+        if len(comments) >= max_comments:
+            comments = comments[:max_comments]
+            break
+        last = batch[-1]
+        after_created = last.get("created_utc")
+        after_id = last.get("id")
+        if len(batch) < limit:
+            break
     return comments
 
 
 def _fetch_comments_for_posts(
-    client: Any, post_ids: list[str], *, page_size: int = 500
+    client: Any,
+    post_ids: list[str],
+    *,
+    page_size: int,
+    max_depth: int,
+    max_comments: int,
 ) -> dict[str, list[dict[str, Any]]]:
     results: dict[str, list[dict[str, Any]]] = {}
     for post_id in post_ids:
-        results[post_id] = _fetch_comments_for_post(client, post_id, page_size=page_size)
+        results[post_id] = _fetch_comments_for_post(
+            client,
+            post_id,
+            page_size=page_size,
+            max_depth=max_depth,
+            max_comments=max_comments,
+        )
     return results
 
 
@@ -217,7 +236,11 @@ def backfill_embeddings(args: argparse.Namespace) -> None:
             if isinstance(post.get("id"), str) and post.get("id")
         ]
         comments_by_post = _fetch_comments_for_posts(
-            supabase_client, post_ids, page_size=cfg.embeddings.max_comments * 5
+            supabase_client,
+            post_ids,
+            page_size=max_comments,
+            max_depth=max_depth,
+            max_comments=max_comments,
         )
         total_comments = sum(len(v) for v in comments_by_post.values())
         logging.info("Fetched %s comments for batch", total_comments)

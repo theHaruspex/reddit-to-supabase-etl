@@ -26,15 +26,18 @@ Columns are defined in the DDL.
 - `post_embeddings(post_id, model, kind)` updates vector/text/metadata while keeping a single row per post/model/kind triple.
 - `runs_posts(run_id, post_id)` DO NOTHING.
 - `runs_comments(run_id, comment_id)` DO NOTHING.
+- `comments.link_id, created_utc, id` index supports keyset pagination for embeddings backfill (`fetch_comments_page` function).
 
 ## Applying DDL
 - Apply `schema/sql/0001_init.sql` for the core tables, then `schema/sql/0002_embeddings.sql` for the embeddings table (in order).
+- Apply `schema/sql/0003_comments_indexes.sql` to migrate timestamps and create indexes/RPC helper for fast comment pagination.
 - Use the Supabase SQL editor or a psql connection with DDL privileges.
 
 ## Embeddings table notes
 - `text_for_embedding` stores the exact prompt text submitted to the embedding service (useful for auditing and re-generation).
 - `embedding` is stored as `double precision[]`; switch to `vector` when pgvector is enabled.
 - `kind` is a free-form tag that defaults to `post_with_thread` to distinguish future embedding strategies.
+- Supabase helper function `fetch_comments_page` (added in `0003_comments_indexes.sql`) returns paginated comment slices ordered by `created_utc`, enabling keyset pagination in backfill scripts.
 
 
 ## Sample queries
