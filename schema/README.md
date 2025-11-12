@@ -1,10 +1,11 @@
 # Database Schema
 
-This schema preserves a history of runs while keeping posts/comments idempotent.
+This schema preserves a history of runs while keeping posts/comments idempotent and adds optional embeddings to enrich search.
 
 ## Narrative
 - Each probe execution writes a row to `runs` summarizing configuration and counts.
 - Content tables `posts` and `comments` store the latest normalized fields per item (upsert on ID).
+- `post_embeddings` captures semantic vectors for each post (and optional run context) so downstream systems can perform similarity search without re-deriving text.
 - Link tables `runs_posts` and `runs_comments` record which items were included in a given run (PK on the pair), enabling historical queries.
 
 ## ERD (Mermaid)
@@ -13,6 +14,8 @@ See `schema/erd.mmd` for a raw diagram file. A textual ERD is:
 - runs 1..* runs_comments
 - posts 1..* runs_posts
 - comments 1..* runs_comments
+- posts 1..* post_embeddings
+- runs 0..* post_embeddings (optional link via `run_id`)
 
 Columns are defined in the DDL.
 
@@ -20,12 +23,19 @@ Columns are defined in the DDL.
 - `runs(run_id)` updates elapsed and counts.
 - `posts(id)` updates score, num_comments, retrieved_at.
 - `comments(id)` updates score, retrieved_at.
+- `post_embeddings(post_id, model, kind)` updates vector/text/metadata while keeping a single row per post/model/kind triple.
 - `runs_posts(run_id, post_id)` DO NOTHING.
 - `runs_comments(run_id, comment_id)` DO NOTHING.
 
 ## Applying DDL
-- See `schema/sql/0001_init.sql` (copied from `apis/supabase/migrations`).
-- Apply via Supabase SQL editor or a Postgres client with DDL privileges.
+- Apply `schema/sql/0001_init.sql` for the core tables, then `schema/sql/0002_embeddings.sql` for the embeddings table (in order).
+- Use the Supabase SQL editor or a psql connection with DDL privileges.
+
+## Embeddings table notes
+- `text_for_embedding` stores the exact prompt text submitted to the embedding service (useful for auditing and re-generation).
+- `embedding` is stored as `double precision[]`; switch to `vector` when pgvector is enabled.
+- `kind` is a free-form tag that defaults to `post_with_thread` to distinguish future embedding strategies.
+
 
 ## Sample queries
 - Latest top posts in a run:
@@ -46,4 +56,12 @@ from runs r
 join runs_comments rc on rc.run_id = r.run_id
 group by r.run_id
 order by r.started_at desc;
+```
+
+- Embeddings generated for a run:
+```sql
+select e.embedding_id, e.post_id, e.model, e.kind, e.created_at
+from post_embeddings e
+where e.run_id = '20251005_045125'
+order by e.created_at desc;
 ```
