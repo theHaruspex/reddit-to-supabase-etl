@@ -1,6 +1,6 @@
 # Database Schema
 
-This schema preserves a history of runs while keeping posts/comments idempotent and adds optional embeddings to enrich search.
+This schema preserves a history of runs while keeping posts/comments idempotent and adds optional embeddings (including a pilot staging table backed by pgvector) to enrich search.
 
 ## Narrative
 - Each probe execution writes a row to `runs` summarizing configuration and counts.
@@ -29,15 +29,17 @@ Columns are defined in the DDL.
 - `comments.link_id, created_utc, id` index supports keyset pagination for embeddings backfill (`fetch_comments_page` function).
 
 ## Applying DDL
-- Apply `schema/sql/0001_init.sql` for the core tables, then `schema/sql/0002_embeddings.sql` for the embeddings table (in order).
-- Apply `schema/sql/0003_comments_indexes.sql` to migrate timestamps and create indexes/RPC helper for fast comment pagination.
+- Apply `schema/sql/0001_init.sql` for the core tables, then `schema/sql/0002_embeddings.sql` for the production embeddings table.
+- Apply `schema/sql/0003_comments_indexes.sql` to migrate timestamps, create composite/partial indexes, and expose the `fetch_comments_page` RPC (used for keyset pagination).
+- Apply `schema/sql/0004_embeddings_staging.sql` to enable pgvector (if needed), create the pilot `post_embeddings_staging` table, and build an HNSW index for cosine search.
 - Use the Supabase SQL editor or a psql connection with DDL privileges.
 
 ## Embeddings table notes
 - `text_for_embedding` stores the exact prompt text submitted to the embedding service (useful for auditing and re-generation).
-- `embedding` is stored as `double precision[]`; switch to `vector` when pgvector is enabled.
+- Production `post_embeddings` stores vectors as `double precision[]`; the pilot `post_embeddings_staging` table uses `vector(384)` (pgvector) with an HNSW cosine index.
 - `kind` is a free-form tag that defaults to `post_with_thread` to distinguish future embedding strategies.
 - Supabase helper function `fetch_comments_page` (added in `0003_comments_indexes.sql`) returns paginated comment slices ordered by `created_utc`, enabling keyset pagination in backfill scripts.
+- RPC `search_post_embeddings_staging` (added in `0004_embeddings_staging.sql`) performs cosine ANN search over the staging table for quick semantic pilots.
 
 
 ## Sample queries
