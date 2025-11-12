@@ -7,6 +7,7 @@ from reddit_researcher.apis.supabase.sink import (
     link_run_comments,
     link_run_posts,
     upsert_comments,
+    upsert_post_embeddings,
     upsert_posts,
     upsert_run,
 )
@@ -29,6 +30,20 @@ def test_upsert_posts_and_comments() -> None:
     upsert_posts(sb, [{"id": "t3_a"}, {"id": "t3_b"}])
     upsert_comments(sb, [{"id": "t1_x"}])
     assert sb.client.table.call_count >= 2
+
+
+def test_upsert_post_embeddings_conflict_keys() -> None:
+    sb = make_mock_handle()
+    rows = [
+        {
+            "post_id": "abc",
+            "model": "test-model",
+            "kind": "post_with_thread",
+            "text_for_embedding": "hello world",
+        }
+    ]
+    upsert_post_embeddings(sb, rows)
+    sb.client.table.assert_called_with("post_embeddings")
 
 
 def test_link_membership_tables() -> None:

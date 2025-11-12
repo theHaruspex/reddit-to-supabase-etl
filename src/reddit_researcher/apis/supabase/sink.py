@@ -28,6 +28,12 @@ def upsert_comments(sb: SupabaseHandle, comments: Iterable[dict[str, Any]]) -> N
     upsert_rows(sb, "comments", comments, conflict="id")
 
 
+def upsert_post_embeddings(
+    sb: SupabaseHandle, embeddings: Iterable[dict[str, Any]]
+) -> None:
+    upsert_rows(sb, "post_embeddings", embeddings, conflict="post_id,model,kind")
+
+
 def _batched(iterable: Iterable[dict[str, Any]], batch_size: int) -> Iterable[list[dict[str, Any]]]:
     batch: list[dict[str, Any]] = []
     for item in iterable:

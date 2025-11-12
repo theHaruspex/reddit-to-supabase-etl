@@ -24,6 +24,9 @@ class MetricsSink(Protocol):
     def upsert_comments(self, rows: Iterable[dict[str, Any]]) -> None:
         ...
 
+    def upsert_post_embeddings(self, rows: Iterable[dict[str, Any]]) -> None:
+        ...
+
     def link_run_posts(self, run_id: str, post_ids: Iterable[str]) -> None:
         ...
 
