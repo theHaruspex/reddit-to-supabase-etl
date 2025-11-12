@@ -28,6 +28,18 @@ reddit-researcher
 ## Outputs
 This pipeline no longer writes local files; results are upserted idempotently to Supabase.
 
+## Embedding Backfill
+Populate historical embeddings after enabling the new `post_embeddings` table:
+```bash
+source .venv/bin/activate
+PYTHONPATH=src python scripts/backfill_embeddings.py \
+  --batch-size 200 \
+  --max-posts 1000  # optional
+```
+- Reads Reddit posts/comments already stored in Supabase and upserts embeddings.
+- Respects `embeddings.*` config settings (depth, comment cap, model name).
+- Use `--dry-run` to preview without writing.
+
 ## Development
 - Lint, types, tests:
 ```bash

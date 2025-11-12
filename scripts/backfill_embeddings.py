@@ -1,0 +1,255 @@
+#!/usr/bin/env python3
+from __future__ import annotations
+
+import argparse
+import logging
+from collections import defaultdict
+from typing import Any
+
+from reddit_researcher.apis.supabase.client import make_supabase
+from reddit_researcher.apis.supabase.sink import upsert_post_embeddings
+from reddit_researcher.config.config import AppConfig, load_config
+from reddit_researcher.core.embeddings import HashingEmbeddingClient, build_post_thread_text
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="Backfill post embeddings for historical Reddit data."
+    )
+    parser.add_argument(
+        "--config",
+        default="config.yaml",
+        help="Path to config file (default: %(default)s)",
+    )
+    parser.add_argument(
+        "--batch-size",
+        type=int,
+        default=100,
+        help="Number of posts to process per Supabase fetch (default: %(default)s)",
+    )
+    parser.add_argument(
+        "--max-posts",
+        type=int,
+        default=None,
+        help="Optional limit on number of posts to backfill.",
+    )
+    parser.add_argument(
+        "--model-name",
+        default=None,
+        help="Override embeddings model name (defaults to config embeddings.model_name).",
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Compute text but do not write back to Supabase.",
+    )
+    parser.add_argument(
+        "--log-level",
+        default="INFO",
+        help="Logging level (default: %(default)s).",
+    )
+    return parser.parse_args()
+
+
+def _ensure_supabase_enabled(cfg: AppConfig) -> None:
+    if not (cfg.supabase.enabled and cfg.supabase.url and cfg.supabase.key):
+        raise RuntimeError("Supabase must be enabled and configured to run backfill.")
+
+
+def _fetch_posts_batch(
+    client: Any, offset: int, batch_size: int
+) -> list[dict[str, Any]]:
+    response = (
+        client.table("posts")
+        .select("*")
+        .order("retrieved_at", desc=False)
+        .range(offset, offset + batch_size - 1)
+        .execute()
+    )
+    data = getattr(response, "data", None)
+    if data is None:
+        data = response.get("data") if isinstance(response, dict) else None
+    return data or []
+
+
+def _fetch_comments_for_posts(client: Any, post_ids: list[str]) -> list[dict[str, Any]]:
+    if not post_ids:
+        return []
+    link_ids = set(post_ids)
+    link_ids.update(f"t3_{pid}" for pid in post_ids)
+    response = (
+        client.table("comments")
+        .select("*")
+        .in_("link_id", list(link_ids))
+        .execute()
+    )
+    data = getattr(response, "data", None)
+    if data is None and isinstance(response, dict):
+        data = response.get("data")
+    return data or []
+
+
+def _fetch_runs_for_posts(client: Any, post_ids: list[str]) -> dict[str, str | None]:
+    if not post_ids:
+        return {}
+    rp_resp = (
+        client.table("runs_posts")
+        .select("run_id, post_id")
+        .in_("post_id", post_ids)
+        .execute()
+    )
+    rp_data = getattr(rp_resp, "data", None)
+    if rp_data is None and isinstance(rp_resp, dict):
+        rp_data = rp_resp.get("data")
+    if not rp_data:
+        return {}
+
+    post_to_runs: dict[str, set[str]] = defaultdict(set)
+    for row in rp_data:
+        post_id = row.get("post_id")
+        run_id = row.get("run_id")
+        if isinstance(post_id, str) and isinstance(run_id, str):
+            post_to_runs[post_id].add(run_id)
+
+    all_runs = {rid for runs in post_to_runs.values() for rid in runs}
+    if not all_runs:
+        return {}
+
+    runs_resp = (
+        client.table("runs")
+        .select("run_id, started_at")
+        .in_("run_id", list(all_runs))
+        .execute()
+    )
+    runs_data = getattr(runs_resp, "data", None)
+    if runs_data is None and isinstance(runs_resp, dict):
+        runs_data = runs_resp.get("data")
+
+    run_started_at: dict[str, float] = {}
+    if runs_data:
+        for row in runs_data:
+            run_id = row.get("run_id")
+            started_at = row.get("started_at")
+            if isinstance(run_id, str):
+                try:
+                    run_started_at[run_id] = float(started_at or 0.0)
+                except (TypeError, ValueError):
+                    run_started_at[run_id] = 0.0
+
+    result: dict[str, str | None] = {}
+    for post_id, run_ids in post_to_runs.items():
+        if not run_ids:
+            result[post_id] = None
+            continue
+        best_run = max(run_ids, key=lambda rid: run_started_at.get(rid, float("-inf")))
+        result[post_id] = best_run
+    return result
+
+
+def backfill_embeddings(args: argparse.Namespace) -> None:
+    logging.basicConfig(level=getattr(logging, args.log_level.upper(), logging.INFO))
+    cfg = load_config(args.config)
+    _ensure_supabase_enabled(cfg)
+
+    handle = make_supabase(cfg.supabase.url, cfg.supabase.key, cfg.supabase.schema)
+    supabase_client = handle.client
+    model_name = args.model_name or cfg.embeddings.model_name
+    max_depth = cfg.embeddings.max_depth
+    max_comments = cfg.embeddings.max_comments
+    embedding_client = HashingEmbeddingClient()
+
+    offset = 0
+    processed_posts = 0
+    total_upserted = 0
+
+    while True:
+        if args.max_posts is not None and processed_posts >= args.max_posts:
+            break
+
+        remaining = None
+        if args.max_posts is not None:
+            remaining = max(args.max_posts - processed_posts, 0)
+            if remaining == 0:
+                break
+
+        batch_size = args.batch_size
+        if remaining is not None:
+            batch_size = min(batch_size, remaining)
+
+        posts = _fetch_posts_batch(supabase_client, offset, batch_size)
+        if not posts:
+            logging.info("No more posts found; stopping at offset %s", offset)
+            break
+
+        logging.info("Fetched %s posts starting at offset %s", len(posts), offset)
+        offset += len(posts)
+        processed_posts += len(posts)
+
+        post_ids = [
+            str(post.get("id"))
+            for post in posts
+            if isinstance(post.get("id"), str) and post.get("id")
+        ]
+        comments = _fetch_comments_for_posts(supabase_client, post_ids)
+        logging.info("Fetched %s comments for batch", len(comments))
+
+        comments_by_post: dict[str, list[dict[str, Any]]] = defaultdict(list)
+        for comment in comments:
+            link_id = comment.get("link_id")
+            if not isinstance(link_id, str):
+                continue
+            base_id = link_id[3:] if link_id.startswith("t3_") else link_id
+            comments_by_post[base_id].append(comment)
+
+        runs_by_post = _fetch_runs_for_posts(supabase_client, post_ids)
+
+        embedding_rows: list[dict[str, Any]] = []
+        for post in posts:
+            post_id = post.get("id")
+            if not isinstance(post_id, str) or not post_id:
+                continue
+            thread_text = build_post_thread_text(
+                post,
+                comments_by_post.get(post_id, []),
+                max_depth=max_depth,
+                max_comments=max_comments,
+            )
+            embedding_rows.append(
+                {
+                    "post_id": post_id,
+                    "run_id": runs_by_post.get(post_id),
+                    "model": model_name,
+                    "kind": "post_with_thread",
+                    "subreddit": post.get("subreddit"),
+                    "created_utc": post.get("created_utc"),
+                    "score": post.get("score"),
+                    "num_comments": post.get("num_comments"),
+                    "text_for_embedding": thread_text,
+                    "embedding": embedding_client.embed(thread_text, model=model_name),
+                }
+            )
+
+        if args.dry_run:
+            logging.info("Dry run: prepared %s embeddings, skipping upsert.", len(embedding_rows))
+            continue
+
+        if embedding_rows:
+            upsert_post_embeddings(handle, embedding_rows)
+            total_upserted += len(embedding_rows)
+            logging.info("Upserted %s embeddings (total=%s)", len(embedding_rows), total_upserted)
+
+    logging.info(
+        "Backfill complete. processed_posts=%s total_upserted=%s",
+        processed_posts,
+        total_upserted,
+    )
+
+
+def main() -> None:
+    args = parse_args()
+    backfill_embeddings(args)
+
+
+if __name__ == "__main__":
+    main()
+
