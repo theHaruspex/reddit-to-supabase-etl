@@ -22,7 +22,12 @@ supabase:
   schema: "public"
 
 embeddings:
-  enabled: 0
-  model_name: "stub-embedding-model"
+  enabled: 1
+  table: "post_embeddings_staging"
+  model_name: "sentence-transformers/all-MiniLM-L6-v2"
   max_comments: 50
   max_depth: 3
+  max_chars: 8000
+  batch_size: 16
+  device: "auto"
+  pilot_run: 1

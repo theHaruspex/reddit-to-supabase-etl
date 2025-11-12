@@ -42,9 +42,14 @@ class SupabaseConfig:
 @dataclass(frozen=True)
 class EmbeddingsConfig:
     enabled: bool = False
+    table: str = "post_embeddings_staging"
     model_name: str = "stub-embedding-model"
     max_comments: int = 50
     max_depth: int = 3
+    max_chars: int = 8000
+    batch_size: int = 16
+    device: str = "auto"
+    pilot_run: bool = False
 
 
 @dataclass(frozen=True)
@@ -128,6 +133,7 @@ def load_config(config_path: str | Path = "config.yaml") -> AppConfig:
 
     embeddings_cfg = EmbeddingsConfig(
         enabled=bool(embeddings_raw.get("enabled", EmbeddingsConfig.enabled)),
+        table=str(embeddings_raw.get("table", EmbeddingsConfig.table)).strip(),
         model_name=str(
             embeddings_raw.get("model_name", EmbeddingsConfig.model_name)
         ).strip(),
@@ -135,6 +141,10 @@ def load_config(config_path: str | Path = "config.yaml") -> AppConfig:
             embeddings_raw.get("max_comments", EmbeddingsConfig.max_comments)
         ),
         max_depth=int(embeddings_raw.get("max_depth", EmbeddingsConfig.max_depth)),
+        max_chars=int(embeddings_raw.get("max_chars", EmbeddingsConfig.max_chars)),
+        batch_size=int(embeddings_raw.get("batch_size", EmbeddingsConfig.batch_size)),
+        device=str(embeddings_raw.get("device", EmbeddingsConfig.device)).strip(),
+        pilot_run=bool(embeddings_raw.get("pilot_run", EmbeddingsConfig.pilot_run)),
     )
 
     return AppConfig(

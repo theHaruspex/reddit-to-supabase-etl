@@ -3,3 +3,4 @@ python-dotenv
 PyYAML
 tqdm
 supabase
+sentence-transformers

@@ -8,8 +8,8 @@ Load and validate configuration from `.env` and `config.yaml`.
 - Produces `AppConfig` with sections:
   - `reddit`: `client_id`, `client_secret`, `user_agent`
 - `probe`: `subreddit`, `listing`, `post_limit`, `comment_sample`, `replace_more_limit`, `qpm_cap`, `raw_json`
-  - `supabase`: `enabled`, `url`, `key`, `schema`
-  - `embeddings`: `enabled`, `model_name`, `max_comments`, `max_depth`
+- `supabase`: `enabled`, `url`, `key`, `schema`
+  - `embeddings`: `enabled`, `table`, `model_name`, `max_comments`, `max_depth`, `max_chars`, `batch_size`, `device`, `pilot_run`
 
 ## Environment keys
 - `REDDIT_CLIENT_ID`, `REDDIT_CLIENT_SECRET`
@@ -20,3 +20,4 @@ Load and validate configuration from `.env` and `config.yaml`.
 - Keep secrets out of git; `.env` is ignored.
 - Use a descriptive `user_agent` with your Reddit username.
 - Disable embeddings (`embeddings.enabled: 0`) if you don't have an embedding provider hooked up yet.
+- For the pgvector pilot, point `embeddings.table` to `post_embeddings_staging`, keep `model_name` aligned with the Sentence-Transformers model you deploy (default `sentence-transformers/all-MiniLM-L6-v2`), and set `pilot_run: 1` while backfilling.
