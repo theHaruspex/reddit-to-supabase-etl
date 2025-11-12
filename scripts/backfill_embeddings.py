@@ -9,7 +9,10 @@ from typing import Any
 from reddit_researcher.apis.supabase.client import make_supabase
 from reddit_researcher.apis.supabase.sink import upsert_post_embeddings
 from reddit_researcher.config.config import AppConfig, load_config
-from reddit_researcher.core.embeddings import HashingEmbeddingClient, build_post_thread_text
+from reddit_researcher.core.embeddings import (
+    HashingEmbeddingClient,
+    build_embedding_row,
+)
 
 
 def parse_args() -> argparse.Namespace:
@@ -72,21 +75,44 @@ def _fetch_posts_batch(
     return data or []
 
 
-def _fetch_comments_for_posts(client: Any, post_ids: list[str]) -> list[dict[str, Any]]:
-    if not post_ids:
-        return []
-    link_ids = set(post_ids)
-    link_ids.update(f"t3_{pid}" for pid in post_ids)
-    response = (
-        client.table("comments")
-        .select("*")
-        .in_("link_id", list(link_ids))
-        .execute()
-    )
-    data = getattr(response, "data", None)
-    if data is None and isinstance(response, dict):
-        data = response.get("data")
-    return data or []
+def _fetch_comments_for_post(
+    client: Any, post_id: str, *, page_size: int = 500
+) -> list[dict[str, Any]]:
+    comments: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
+    for link_id in {post_id, f"t3_{post_id}"}:
+        start = 0
+        while True:
+            response = (
+                client.table("comments")
+                .select("*")
+                .eq("link_id", link_id)
+                .order("created_utc", desc=False)
+                .range(start, start + page_size - 1)
+                .execute()
+            )
+            data = getattr(response, "data", None)
+            if data is None and isinstance(response, dict):
+                data = response.get("data")
+            batch = data or []
+            for row in batch:
+                cid = row.get("id")
+                if isinstance(cid, str) and cid not in seen_ids:
+                    seen_ids.add(cid)
+                    comments.append(row)
+            if len(batch) < page_size:
+                break
+            start += page_size
+    return comments
+
+
+def _fetch_comments_for_posts(
+    client: Any, post_ids: list[str], *, page_size: int = 500
+) -> dict[str, list[dict[str, Any]]]:
+    results: dict[str, list[dict[str, Any]]] = {}
+    for post_id in post_ids:
+        results[post_id] = _fetch_comments_for_post(client, post_id, page_size=page_size)
+    return results
 
 
 def _fetch_runs_for_posts(client: Any, post_ids: list[str]) -> dict[str, str | None]:
@@ -190,16 +216,11 @@ def backfill_embeddings(args: argparse.Namespace) -> None:
             for post in posts
             if isinstance(post.get("id"), str) and post.get("id")
         ]
-        comments = _fetch_comments_for_posts(supabase_client, post_ids)
-        logging.info("Fetched %s comments for batch", len(comments))
-
-        comments_by_post: dict[str, list[dict[str, Any]]] = defaultdict(list)
-        for comment in comments:
-            link_id = comment.get("link_id")
-            if not isinstance(link_id, str):
-                continue
-            base_id = link_id[3:] if link_id.startswith("t3_") else link_id
-            comments_by_post[base_id].append(comment)
+        comments_by_post = _fetch_comments_for_posts(
+            supabase_client, post_ids, page_size=cfg.embeddings.max_comments * 5
+        )
+        total_comments = sum(len(v) for v in comments_by_post.values())
+        logging.info("Fetched %s comments for batch", total_comments)
 
         runs_by_post = _fetch_runs_for_posts(supabase_client, post_ids)
 
@@ -208,25 +229,16 @@ def backfill_embeddings(args: argparse.Namespace) -> None:
             post_id = post.get("id")
             if not isinstance(post_id, str) or not post_id:
                 continue
-            thread_text = build_post_thread_text(
-                post,
-                comments_by_post.get(post_id, []),
-                max_depth=max_depth,
-                max_comments=max_comments,
-            )
             embedding_rows.append(
-                {
-                    "post_id": post_id,
-                    "run_id": runs_by_post.get(post_id),
-                    "model": model_name,
-                    "kind": "post_with_thread",
-                    "subreddit": post.get("subreddit"),
-                    "created_utc": post.get("created_utc"),
-                    "score": post.get("score"),
-                    "num_comments": post.get("num_comments"),
-                    "text_for_embedding": thread_text,
-                    "embedding": embedding_client.embed(thread_text, model=model_name),
-                }
+                build_embedding_row(
+                    post,
+                    comments_by_post.get(post_id, []),
+                    run_id=runs_by_post.get(post_id),
+                    model_name=model_name,
+                    embedding_client=embedding_client,
+                    max_depth=max_depth,
+                    max_comments=max_comments,
+                )
             )
 
         if args.dry_run:

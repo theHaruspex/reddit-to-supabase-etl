@@ -151,5 +151,40 @@ class HashingEmbeddingClient:
         return [byte / 255.0 for byte in stream]
 
 
-__all__ = ["build_post_thread_text", "EmbeddingClient", "HashingEmbeddingClient"]
+def build_embedding_row(
+    post: Mapping[str, Any],
+    comments: Sequence[Mapping[str, Any]],
+    *,
+    run_id: str | None,
+    model_name: str,
+    embedding_client: EmbeddingClient,
+    max_depth: int,
+    max_comments: int,
+) -> dict[str, Any]:
+    thread_text = build_post_thread_text(
+        post,
+        comments,
+        max_depth=max_depth,
+        max_comments=max_comments,
+    )
+    return {
+        "post_id": post.get("id"),
+        "run_id": run_id,
+        "model": model_name,
+        "kind": "post_with_thread",
+        "subreddit": post.get("subreddit"),
+        "created_utc": post.get("created_utc"),
+        "score": post.get("score"),
+        "num_comments": post.get("num_comments"),
+        "text_for_embedding": thread_text,
+        "embedding": embedding_client.embed(thread_text, model=model_name),
+    }
+
+
+__all__ = [
+    "build_post_thread_text",
+    "build_embedding_row",
+    "EmbeddingClient",
+    "HashingEmbeddingClient",
+]
 

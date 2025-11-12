@@ -1,6 +1,10 @@
 from __future__ import annotations
 
-from reddit_researcher.core.embeddings import build_post_thread_text
+from reddit_researcher.core.embeddings import (
+    HashingEmbeddingClient,
+    build_embedding_row,
+    build_post_thread_text,
+)
 
 
 def make_post() -> dict[str, object]:
@@ -71,4 +75,23 @@ def test_build_post_thread_text_honors_comment_limits() -> None:
 def test_build_post_thread_text_honors_depth_limit() -> None:
     text = build_post_thread_text(make_post(), make_comments(), max_depth=1, max_comments=10)
     assert "Reply level 2" not in text
+
+
+def test_build_embedding_row_returns_expected_fields() -> None:
+    client = HashingEmbeddingClient(dim=8)
+    row = build_embedding_row(
+        make_post(),
+        make_comments(),
+        run_id="run-1",
+        model_name="test-model",
+        embedding_client=client,
+        max_depth=2,
+        max_comments=3,
+    )
+    assert row["post_id"] == "abc123"
+    assert row["run_id"] == "run-1"
+    assert row["model"] == "test-model"
+    assert row["kind"] == "post_with_thread"
+    assert isinstance(row["text_for_embedding"], str)
+    assert len(row["embedding"]) == 8
 

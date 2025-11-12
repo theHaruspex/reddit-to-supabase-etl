@@ -12,10 +12,7 @@ from collections.abc import Iterator
 from reddit_researcher.apis.reddit.adapter import RedditSourceAdapter
 from reddit_researcher.apis.supabase.adapter import SupabaseSinkAdapter
 from reddit_researcher.config.config import AppConfig, generate_run_id, load_config
-from reddit_researcher.core.embeddings import (
-    HashingEmbeddingClient,
-    build_post_thread_text,
-)
+from reddit_researcher.core.embeddings import HashingEmbeddingClient, build_embedding_row
 from reddit_researcher.core.ratelimit import RateLimiter, compute_backoff_seconds
 from reddit_researcher.core.telemetry import Stopwatch, TelemetryRecorder
 from reddit_researcher.core.normalizers import normalize_comment, normalize_post
@@ -226,27 +223,16 @@ def main(argv: list[str] | None = None) -> int:
                 post_id = post_row.get("id")
                 if not isinstance(post_id, str) or not post_id:
                     continue
-                thread_text = build_post_thread_text(
-                    post_row,
-                    comments_by_post.get(post_id, []),
-                    max_depth=cfg.embeddings.max_depth,
-                    max_comments=cfg.embeddings.max_comments,
-                )
                 embedding_rows.append(
-                    {
-                        "post_id": post_id,
-                        "run_id": run_id,
-                        "model": cfg.embeddings.model_name,
-                        "kind": "post_with_thread",
-                        "subreddit": post_row.get("subreddit"),
-                        "created_utc": post_row.get("created_utc"),
-                        "score": post_row.get("score"),
-                        "num_comments": post_row.get("num_comments"),
-                        "text_for_embedding": thread_text,
-                        "embedding": embedding_client.embed(
-                            thread_text, model=cfg.embeddings.model_name
-                        ),
-                    }
+                    build_embedding_row(
+                        post_row,
+                        comments_by_post.get(post_id, []),
+                        run_id=run_id,
+                        model_name=cfg.embeddings.model_name,
+                        embedding_client=embedding_client,
+                        max_depth=cfg.embeddings.max_depth,
+                        max_comments=cfg.embeddings.max_comments,
+                    )
                 )
 
             if embedding_rows:
