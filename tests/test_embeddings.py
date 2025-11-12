@@ -69,7 +69,9 @@ def test_build_post_thread_text_includes_post_metadata() -> None:
 
 def test_build_post_thread_text_honors_comment_limits() -> None:
     text = build_post_thread_text(make_post(), make_comments(), max_comments=2)
-    assert text.count("Comment by u/") == 2
+    comment_lines = text.count("Comment by u/")
+    reply_lines = text.count("Reply by u/")
+    assert comment_lines + reply_lines == 2
 
 
 def test_build_post_thread_text_honors_depth_limit() -> None:
@@ -87,6 +89,7 @@ def test_build_embedding_row_returns_expected_fields() -> None:
         embedding_client=client,
         max_depth=2,
         max_comments=3,
+        max_chars=500,
     )
     assert row["post_id"] == "abc123"
     assert row["run_id"] == "run-1"

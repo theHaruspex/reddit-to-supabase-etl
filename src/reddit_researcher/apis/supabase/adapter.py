@@ -8,7 +8,7 @@ from reddit_researcher.apis.supabase.sink import (
     link_run_comments,
     link_run_posts,
     upsert_comments,
-    upsert_post_embeddings,
+    upsert_post_embeddings_table,
     upsert_posts,
     upsert_run,
 )
@@ -29,8 +29,8 @@ class SupabaseSinkAdapter:
     def upsert_comments(self, rows: Iterable[dict[str, Any]]) -> None:
         upsert_comments(self._sb, rows)
 
-    def upsert_post_embeddings(self, rows: Iterable[dict[str, Any]]) -> None:
-        upsert_post_embeddings(self._sb, rows)
+    def upsert_post_embeddings(self, table: str, rows: Iterable[dict[str, Any]]) -> None:
+        upsert_post_embeddings_table(self._sb, table, rows)
 
     def link_run_posts(self, run_id: str, post_ids: Iterable[str]) -> None:
         link_run_posts(self._sb, run_id, post_ids)

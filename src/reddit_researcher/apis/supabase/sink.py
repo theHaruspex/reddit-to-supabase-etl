@@ -28,10 +28,10 @@ def upsert_comments(sb: SupabaseHandle, comments: Iterable[dict[str, Any]]) -> N
     upsert_rows(sb, "comments", comments, conflict="id")
 
 
-def upsert_post_embeddings(
-    sb: SupabaseHandle, embeddings: Iterable[dict[str, Any]]
+def upsert_post_embeddings_table(
+    sb: SupabaseHandle, table: str, embeddings: Iterable[dict[str, Any]]
 ) -> None:
-    upsert_rows(sb, "post_embeddings", embeddings, conflict="post_id,model,kind")
+    upsert_rows(sb, table, embeddings, conflict="post_id,model,kind")
 
 
 def _batched(iterable: Iterable[dict[str, Any]], batch_size: int) -> Iterable[list[dict[str, Any]]]:

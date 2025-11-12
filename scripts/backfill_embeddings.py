@@ -7,10 +7,10 @@ from collections import defaultdict
 from typing import Any
 
 from reddit_researcher.apis.supabase.client import make_supabase
-from reddit_researcher.apis.supabase.sink import upsert_post_embeddings
+from reddit_researcher.apis.supabase.sink import upsert_post_embeddings_table
 from reddit_researcher.config.config import AppConfig, load_config
 from reddit_researcher.core.embeddings import (
-    HashingEmbeddingClient,
+    SentenceTransformerEmbeddingClient,
     build_embedding_row,
 )
 
@@ -201,7 +201,19 @@ def backfill_embeddings(args: argparse.Namespace) -> None:
     model_name = args.model_name or cfg.embeddings.model_name
     max_depth = cfg.embeddings.max_depth
     max_comments = cfg.embeddings.max_comments
-    embedding_client = HashingEmbeddingClient()
+    if cfg.embeddings.pilot_run:
+        logging.info("Embeddings pilot mode enabled: writing to %s", cfg.embeddings.table)
+    embedding_client = SentenceTransformerEmbeddingClient(
+        model_name=model_name,
+        device=cfg.embeddings.device,
+        batch_size=cfg.embeddings.batch_size,
+    )
+    logging.info(
+        "SentenceTransformer client ready model=%s device=%s batch=%s",
+        model_name,
+        embedding_client.device,
+        cfg.embeddings.batch_size,
+    )
 
     offset = 0
     processed_posts = 0
@@ -261,6 +273,7 @@ def backfill_embeddings(args: argparse.Namespace) -> None:
                     embedding_client=embedding_client,
                     max_depth=max_depth,
                     max_comments=max_comments,
+                    max_chars=cfg.embeddings.max_chars,
                 )
             )
 
@@ -269,7 +282,7 @@ def backfill_embeddings(args: argparse.Namespace) -> None:
             continue
 
         if embedding_rows:
-            upsert_post_embeddings(handle, embedding_rows)
+            upsert_post_embeddings_table(handle, cfg.embeddings.table, embedding_rows)
             total_upserted += len(embedding_rows)
             logging.info("Upserted %s embeddings (total=%s)", len(embedding_rows), total_upserted)
 

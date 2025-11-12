@@ -7,7 +7,7 @@ from reddit_researcher.apis.supabase.sink import (
     link_run_comments,
     link_run_posts,
     upsert_comments,
-    upsert_post_embeddings,
+    upsert_post_embeddings_table,
     upsert_posts,
     upsert_run,
 )
@@ -42,8 +42,8 @@ def test_upsert_post_embeddings_conflict_keys() -> None:
             "text_for_embedding": "hello world",
         }
     ]
-    upsert_post_embeddings(sb, rows)
-    sb.client.table.assert_called_with("post_embeddings")
+    upsert_post_embeddings_table(sb, "post_embeddings_staging", rows)
+    sb.client.table.assert_called_with("post_embeddings_staging")
 
 
 def test_link_membership_tables() -> None:

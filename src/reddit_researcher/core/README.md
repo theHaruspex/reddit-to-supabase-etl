@@ -6,6 +6,7 @@ This package contains the orchestration runtime and cross-cutting utilities.
 - Orchestrate the end-to-end probe run.
 - Define ports (interfaces) to decouple core from API adapters.
 - Provide rate limiting and telemetry helpers.
+- Build embedding prompts, integrate embedding clients (hashing + Sentence-Transformers), and orchestrate persistence into Supabase (production table or staging pgvector pilot).
 
 ## Flow (probe)
 1) Load config and configure logging.

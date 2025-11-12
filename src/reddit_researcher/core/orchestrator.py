@@ -12,10 +12,10 @@ from collections.abc import Iterator
 from reddit_researcher.apis.reddit.adapter import RedditSourceAdapter
 from reddit_researcher.apis.supabase.adapter import SupabaseSinkAdapter
 from reddit_researcher.config.config import AppConfig, generate_run_id, load_config
-from reddit_researcher.core.embeddings import HashingEmbeddingClient, build_embedding_row
+from reddit_researcher.core.embeddings import SentenceTransformerEmbeddingClient, build_embedding_row
+from reddit_researcher.core.normalizers import normalize_comment, normalize_post
 from reddit_researcher.core.ratelimit import RateLimiter, compute_backoff_seconds
 from reddit_researcher.core.telemetry import Stopwatch, TelemetryRecorder
-from reddit_researcher.core.normalizers import normalize_comment, normalize_post
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -207,7 +207,21 @@ def main(argv: list[str] | None = None) -> int:
             sink.link_run_comments(run_id, comment_ids_for_run)
             logger.info("linked %d runs_comments", len(comment_ids_for_run))
 
+        embedding_client = None
         if cfg.embeddings.enabled:
+            embedding_client = SentenceTransformerEmbeddingClient(
+                model_name=cfg.embeddings.model_name,
+                device=cfg.embeddings.device,
+                batch_size=cfg.embeddings.batch_size,
+            )
+            logger.info(
+                "embedding client ready model=%s device=%s batch=%s",
+                cfg.embeddings.model_name,
+                embedding_client.device,
+                cfg.embeddings.batch_size,
+            )
+
+        if embedding_client:
             comments_by_post: dict[str, list[dict[str, object]]] = defaultdict(list)
             for comment in comments_batch:
                 link_id = comment.get("link_id")
@@ -216,7 +230,6 @@ def main(argv: list[str] | None = None) -> int:
                     if link_id.startswith("t3_"):
                         comments_by_post[link_id[3:]].append(comment)
 
-            embedding_client = HashingEmbeddingClient()
             embedding_rows: list[dict[str, object]] = []
 
             for post_row in posts_batch:
@@ -232,11 +245,12 @@ def main(argv: list[str] | None = None) -> int:
                         embedding_client=embedding_client,
                         max_depth=cfg.embeddings.max_depth,
                         max_comments=cfg.embeddings.max_comments,
+                        max_chars=cfg.embeddings.max_chars,
                     )
                 )
 
             if embedding_rows:
-                sink.upsert_post_embeddings(embedding_rows)
+                sink.upsert_post_embeddings(cfg.embeddings.table, embedding_rows)
                 logger.info("upserted %d post embeddings", len(embedding_rows))
 
     logger.info("finished run %s elapsed=%.2fs", run_id, elapsed_sec)

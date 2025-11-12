@@ -29,59 +29,26 @@ reddit-researcher
 This pipeline no longer writes local files; results are upserted idempotently to Supabase.
 
 ## Embedding Backfill
-Populate historical embeddings after enabling the new `post_embeddings` table:
+Populate the pilot pgvector staging table (`post_embeddings_staging`) once the migrations are applied:
 ```bash
 source .venv/bin/activate
 PYTHONPATH=src python scripts/backfill_embeddings.py \
   --batch-size 200 \
-  --max-posts 1000  # optional
+  --max-posts 1000  # optional cap during testing
 ```
-- Reads Reddit posts/comments already stored in Supabase and upserts embeddings.
-- Respects `embeddings.*` config settings (depth, comment cap, model name).
+- Reads Reddit posts/comments from Supabase, builds the “post-with-thread” prompt, embeds with Sentence-Transformers (default `all-MiniLM-L6-v2`), and writes to `post_embeddings_staging`.
+- Respects `embeddings.*` config settings (depth, comment cap, char cap, batch size, device).
 - Use `--dry-run` to preview without writing.
+
+Ad-hoc semantic probe against the staging table:
+```bash
+source .venv/bin/activate
+PYTHONPATH=src python scripts/semantic_probe.py "find econ news"
+```
+- Embeds the query locally, hits the `search_post_embeddings_staging` RPC, and prints the top matches (with optional `--subreddit`, `--limit`, `--threshold`).
 
 ## Development
 - Lint, types, tests:
 ```bash
 ruff check . && mypy src && pytest -q
 ```
-
-## CI/CD (GitHub Actions) Secrets
-- Set repository Secrets (Settings → Secrets and variables → Actions):
-  - `AWS_ACCESS_KEY_ID`
-  - `AWS_SECRET_ACCESS_KEY`
-  - Optional: `AWS_REGION` (e.g. `us-east-2`) if not constant in workflow
-  - The IAM user must have permissions to update your Lambda function (see policy example below)
-
-Example minimal IAM policy for one function (adjust Region/Account/FunctionName):
-```json
-{
-  "Version": "2012-10-17",
-  "Statement": [
-    {
-      "Effect": "Allow",
-      "Action": [
-        "lambda:UpdateFunctionCode",
-        "lambda:GetFunction",
-        "lambda:GetFunctionConfiguration"
-      ],
-      "Resource": "arn:aws:lambda:us-east-2:123456789012:function:your-function-name"
-    }
-  ]
-}
-```
-
-## Notes
-- Rate limiting enforced (token-bucket) with backoff helpers.
-- Telemetry captures timings and parses X-Ratelimit-* headers when available.
-
-## Table of Contents
-- Module docs
-  - [apis/reddit](src/reddit_researcher/apis/reddit/README.md)
-  - [apis/supabase](src/reddit_researcher/apis/supabase/README.md)
-  - [core](src/reddit_researcher/core/README.md)
-  - [config](src/reddit_researcher/config/README.md)
-  - [cli](src/reddit_researcher/cli/README.md)
-- Database schema
-  - [schema/README.md](schema/README.md)
-  - [schema/erd.mmd](schema/erd.mmd)
