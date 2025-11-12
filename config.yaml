@@ -20,3 +20,9 @@ supabase:
   url: ${SUPABASE_URL}
   key: ${SUPABASE_KEY}
   schema: "public"
+
+embeddings:
+  enabled: 0
+  model_name: "stub-embedding-model"
+  max_comments: 50
+  max_depth: 3

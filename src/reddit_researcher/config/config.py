@@ -40,10 +40,19 @@ class SupabaseConfig:
 
 
 @dataclass(frozen=True)
+class EmbeddingsConfig:
+    enabled: bool = False
+    model_name: str = "stub-embedding-model"
+    max_comments: int = 50
+    max_depth: int = 3
+
+
+@dataclass(frozen=True)
 class AppConfig:
     reddit: RedditConfig
     probe: ProbeConfig
     supabase: SupabaseConfig = SupabaseConfig()
+    embeddings: EmbeddingsConfig = EmbeddingsConfig()
 
 
 def _expand_env(value: Any) -> Any:
@@ -72,6 +81,7 @@ def load_config(config_path: str | Path = "config.yaml") -> AppConfig:
     reddit_raw = raw.get("reddit", {})
     probe_raw = raw.get("probe", {})
     supabase_raw = raw.get("supabase", {})
+    embeddings_raw = raw.get("embeddings", {})
 
     reddit_cfg = RedditConfig(
         client_id=str(
@@ -116,7 +126,23 @@ def load_config(config_path: str | Path = "config.yaml") -> AppConfig:
         schema=str(supabase_raw.get("schema", "public")),
     )
 
-    return AppConfig(reddit=reddit_cfg, probe=probe_cfg, supabase=supabase_cfg)
+    embeddings_cfg = EmbeddingsConfig(
+        enabled=bool(embeddings_raw.get("enabled", EmbeddingsConfig.enabled)),
+        model_name=str(
+            embeddings_raw.get("model_name", EmbeddingsConfig.model_name)
+        ).strip(),
+        max_comments=int(
+            embeddings_raw.get("max_comments", EmbeddingsConfig.max_comments)
+        ),
+        max_depth=int(embeddings_raw.get("max_depth", EmbeddingsConfig.max_depth)),
+    )
+
+    return AppConfig(
+        reddit=reddit_cfg,
+        probe=probe_cfg,
+        supabase=supabase_cfg,
+        embeddings=embeddings_cfg,
+    )
 
 
 def generate_run_id() -> str:
