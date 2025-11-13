@@ -23,11 +23,16 @@ supabase:
 
 embeddings:
   enabled: 1
-  table: "post_embeddings_staging"
-  model_name: "sentence-transformers/all-MiniLM-L6-v2"
+  provider: "openai"  # "openai" | "local"
+  table: "post_embeddings_openai"
+  model_name: "text-embedding-3-small"
+  # dimensions: 1536         # optional override (e.g. 1024 for text-embedding-3-large)
   max_comments: 50
   max_depth: 3
   max_chars: 8000
-  batch_size: 16
-  device: "auto"
+  batch_size: 256
+  device: "auto"        # ignored for provider=openai
+  timeout_s: 30
+  max_retries: 5
   pilot_run: 1
+  search_rpc: "search_post_embeddings_openai"

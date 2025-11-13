@@ -15,6 +15,7 @@ python -m pip install -e .
 - Copy `.env.example` to `.env` and set:
   - `REDDIT_CLIENT_ID`, `REDDIT_CLIENT_SECRET`
 - Edit `config.yaml` (user_agent should include your Reddit username)
+- If `embeddings.provider: openai`, export `OPENAI_API_KEY` (locally via `.env`, Lambda env var, or your secret manager)
 
 ## Run
 ```bash
@@ -29,15 +30,15 @@ reddit-researcher
 This pipeline no longer writes local files; results are upserted idempotently to Supabase.
 
 ## Embedding Backfill
-Populate the pilot pgvector staging table (`post_embeddings_staging`) once the migrations are applied:
+Populate a pgvector table (e.g. `post_embeddings_openai` from `0005_embeddings_openai.sql`) once the migrations are applied:
 ```bash
 source .venv/bin/activate
 PYTHONPATH=src python scripts/backfill_embeddings.py \
   --batch-size 200 \
   --max-posts 1000  # optional cap during testing
 ```
-- Reads Reddit posts/comments from Supabase, builds the “post-with-thread” prompt, embeds with Sentence-Transformers (default `all-MiniLM-L6-v2`), and writes to `post_embeddings_staging`.
-- Respects `embeddings.*` config settings (depth, comment cap, char cap, batch size, device).
+- Reads Reddit posts/comments from Supabase, builds the “post-with-thread” prompt, embeds with the configured provider (OpenAI `text-embedding-3-*` by default), and writes to the configured pgvector table.
+- Respects `embeddings.*` config settings (depth, comment cap, char cap, batch size, timeout, retries).
 - Use `--dry-run` to preview without writing.
 
 Ad-hoc semantic probe against the staging table:
@@ -45,7 +46,7 @@ Ad-hoc semantic probe against the staging table:
 source .venv/bin/activate
 PYTHONPATH=src python scripts/semantic_probe.py "find econ news"
 ```
-- Embeds the query locally, hits the `search_post_embeddings_staging` RPC, and prints the top matches (with optional `--subreddit`, `--limit`, `--threshold`).
+- Embeds the query via the configured provider (OpenAI when `provider: openai`), hits the configured search RPC (`embeddings.search_rpc`), and prints the top matches (with optional `--subreddit`, `--limit`, `--threshold`).
 
 ## Development
 - Lint, types, tests:
