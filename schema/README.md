@@ -31,15 +31,17 @@ Columns are defined in the DDL.
 ## Applying DDL
 - Apply `schema/sql/0001_init.sql` for the core tables, then `schema/sql/0002_embeddings.sql` for the production embeddings table.
 - Apply `schema/sql/0003_comments_indexes.sql` to migrate timestamps, create composite/partial indexes, and expose the `fetch_comments_page` RPC (used for keyset pagination).
-- Apply `schema/sql/0004_embeddings_staging.sql` to enable pgvector (if needed), create the pilot `post_embeddings_staging` table, and build an HNSW index for cosine search.
+- Apply `schema/sql/0004_embeddings_staging.sql` to enable pgvector (if needed), create the pilot `post_embeddings_staging` table, and build an HNSW index for cosine search (384-dim Sentence-Transformers).
+- Apply `schema/sql/0005_embeddings_openai.sql` for the OpenAI-backed `post_embeddings_openai` table (1536-dim by default) and the matching `search_post_embeddings_openai` RPC.
 - Use the Supabase SQL editor or a psql connection with DDL privileges.
 
 ## Embeddings table notes
 - `text_for_embedding` stores the exact prompt text submitted to the embedding service (useful for auditing and re-generation).
 - Production `post_embeddings` stores vectors as `double precision[]`; the pilot `post_embeddings_staging` table uses `vector(384)` (pgvector) with an HNSW cosine index.
+- `post_embeddings_openai` mirrors the staging layout but allocates `vector(1536)` (default for `text-embedding-3-small`) and exposes the `search_post_embeddings_openai` RPC for cosine ANN search.
 - `kind` is a free-form tag that defaults to `post_with_thread` to distinguish future embedding strategies.
 - Supabase helper function `fetch_comments_page` (added in `0003_comments_indexes.sql`) returns paginated comment slices ordered by `created_utc`, enabling keyset pagination in backfill scripts.
-- RPC `search_post_embeddings_staging` (added in `0004_embeddings_staging.sql`) performs cosine ANN search over the staging table for quick semantic pilots.
+- RPC `search_post_embeddings_staging` (added in `0004_embeddings_staging.sql`) performs cosine ANN search over the staging table for quick semantic pilots; `search_post_embeddings_openai` (added in `0005_embeddings_openai.sql`) targets the OpenAI embeddings table.
 
 
 ## Sample queries
