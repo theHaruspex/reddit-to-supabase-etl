@@ -8,7 +8,7 @@ from typing import Any
 
 from reddit_researcher.apis.supabase.client import make_supabase
 from reddit_researcher.config.config import AppConfig, load_config
-from reddit_researcher.core.embeddings import SentenceTransformerEmbeddingClient
+from reddit_researcher.core.embeddings import create_embedding_client
 
 
 log = logging.getLogger(__name__)
@@ -58,11 +58,9 @@ def perform_search(cfg: AppConfig, args: argparse.Namespace) -> list[dict[str, A
     ensure_supabase(cfg)
     handle = make_supabase(cfg.supabase.url, cfg.supabase.key, cfg.supabase.schema)
 
-    client = SentenceTransformerEmbeddingClient(
-        model_name=cfg.embeddings.model_name,
-        device=cfg.embeddings.device,
-        batch_size=cfg.embeddings.batch_size,
-    )
+    client = create_embedding_client(cfg.embeddings, allow_disabled=True)
+    if client is None:
+        raise RuntimeError("Embeddings provider must be configured to run the semantic probe.")
     query_vector = client.embed_texts([args.query])[0]
 
     payload = {
@@ -71,7 +69,8 @@ def perform_search(cfg: AppConfig, args: argparse.Namespace) -> list[dict[str, A
         "p_match_threshold": args.threshold,
         "p_subreddit": args.subreddit,
     }
-    result = handle.client.rpc("search_post_embeddings_staging", payload).execute()
+    rpc_name = cfg.embeddings.search_rpc or "search_post_embeddings_staging"
+    result = handle.client.rpc(rpc_name, payload).execute()
     data = getattr(result, "data", None)
     if data is None and isinstance(result, dict):
         data = result.get("data")

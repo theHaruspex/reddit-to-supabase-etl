@@ -42,14 +42,19 @@ class SupabaseConfig:
 @dataclass(frozen=True)
 class EmbeddingsConfig:
     enabled: bool = False
+    provider: str = "local"  # "local" | "openai"
     table: str = "post_embeddings_staging"
     model_name: str = "stub-embedding-model"
+    dimensions: int | None = None
     max_comments: int = 50
     max_depth: int = 3
     max_chars: int = 8000
     batch_size: int = 16
-    device: str = "auto"
+    device: str = "auto"  # local-only
+    timeout_s: int = 30
+    max_retries: int = 3
     pilot_run: bool = False
+    search_rpc: str = "search_post_embeddings_staging"
 
 
 @dataclass(frozen=True)
@@ -131,12 +136,21 @@ def load_config(config_path: str | Path = "config.yaml") -> AppConfig:
         schema=str(supabase_raw.get("schema", "public")),
     )
 
+    dimensions_val = embeddings_raw.get("dimensions", EmbeddingsConfig.dimensions)
+    dimensions = (
+        int(dimensions_val)
+        if dimensions_val not in (None, "")
+        else EmbeddingsConfig.dimensions
+    )
     embeddings_cfg = EmbeddingsConfig(
         enabled=bool(embeddings_raw.get("enabled", EmbeddingsConfig.enabled)),
+        provider=str(embeddings_raw.get("provider", EmbeddingsConfig.provider)).strip()
+        or EmbeddingsConfig.provider,
         table=str(embeddings_raw.get("table", EmbeddingsConfig.table)).strip(),
         model_name=str(
             embeddings_raw.get("model_name", EmbeddingsConfig.model_name)
         ).strip(),
+        dimensions=dimensions,
         max_comments=int(
             embeddings_raw.get("max_comments", EmbeddingsConfig.max_comments)
         ),
@@ -144,7 +158,14 @@ def load_config(config_path: str | Path = "config.yaml") -> AppConfig:
         max_chars=int(embeddings_raw.get("max_chars", EmbeddingsConfig.max_chars)),
         batch_size=int(embeddings_raw.get("batch_size", EmbeddingsConfig.batch_size)),
         device=str(embeddings_raw.get("device", EmbeddingsConfig.device)).strip(),
+        timeout_s=int(embeddings_raw.get("timeout_s", EmbeddingsConfig.timeout_s)),
+        max_retries=int(
+            embeddings_raw.get("max_retries", EmbeddingsConfig.max_retries)
+        ),
         pilot_run=bool(embeddings_raw.get("pilot_run", EmbeddingsConfig.pilot_run)),
+        search_rpc=str(
+            embeddings_raw.get("search_rpc", EmbeddingsConfig.search_rpc)
+        ).strip(),
     )
 
     return AppConfig(

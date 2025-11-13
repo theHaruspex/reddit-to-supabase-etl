@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 from reddit_researcher.core.embeddings import (
     HashingEmbeddingClient,
     build_embedding_row,
     build_post_thread_text,
 )
+from reddit_researcher.core.embeddings.openai_client import OpenAIEmbeddingClient
 
 
 def make_post() -> dict[str, object]:
@@ -97,4 +100,59 @@ def test_build_embedding_row_returns_expected_fields() -> None:
     assert row["kind"] == "post_with_thread"
     assert isinstance(row["text_for_embedding"], str)
     assert len(row["embedding"]) == 8
+
+
+def test_build_embedding_row_accepts_precomputed_vector() -> None:
+    vector = [1.0, 2.0, 3.0]
+    row = build_embedding_row(
+        make_post(),
+        make_comments(),
+        run_id=None,
+        model_name="test-model",
+        embedding_client=None,
+        max_depth=2,
+        max_comments=3,
+        max_chars=500,
+        vector=vector,
+        thread_text="cached",
+    )
+    assert row["embedding"] == vector
+    assert row["text_for_embedding"] == "cached"
+
+
+def test_openai_embedding_client_batches(monkeypatch) -> None:
+    calls: list[tuple[str, list[str], dict[str, object]]] = []
+
+    class DummyEmbeddingsAPI:
+        def create(self, **kwargs: object) -> SimpleNamespace:
+            calls.append((kwargs["model"], list(kwargs["input"]), kwargs))
+            data = [
+                SimpleNamespace(embedding=[float(idx), float(len(text))])
+                for idx, text in enumerate(kwargs["input"])
+            ]
+            return SimpleNamespace(data=data)
+
+    class DummyClient:
+        def __init__(self, *args: object, **kwargs: object) -> None:
+            self.embeddings = DummyEmbeddingsAPI()
+
+    monkeypatch.setattr(
+        "reddit_researcher.core.embeddings.openai_client.OpenAI",
+        lambda *args, **kwargs: DummyClient(*args, **kwargs),
+    )
+
+    client = OpenAIEmbeddingClient(
+        model="text-embedding-3-small",
+        batch_size=2,
+        max_retries=1,
+        dimensions=1536,
+    )
+    vectors = client.embed_texts(["zero", "one", "two", "three", "four"])
+    assert len(vectors) == 5
+    assert all(len(vec) == 2 for vec in vectors)
+    # two batches expected with batch_size=2 (third batch may have single element)
+    models = {model for model, _, _ in calls}
+    assert models == {"text-embedding-3-small"}
+    assert calls[0][1] == ["zero", "one"]
+    assert calls[0][2].get("dimensions") == 1536
 

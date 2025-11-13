@@ -12,7 +12,7 @@ from collections.abc import Iterator
 from reddit_researcher.apis.reddit.adapter import RedditSourceAdapter
 from reddit_researcher.apis.supabase.adapter import SupabaseSinkAdapter
 from reddit_researcher.config.config import AppConfig, generate_run_id, load_config
-from reddit_researcher.core.embeddings import SentenceTransformerEmbeddingClient, build_embedding_row
+from reddit_researcher.core.embeddings import build_embedding_row, create_embedding_client
 from reddit_researcher.core.normalizers import normalize_comment, normalize_post
 from reddit_researcher.core.ratelimit import RateLimiter, compute_backoff_seconds
 from reddit_researcher.core.telemetry import Stopwatch, TelemetryRecorder
@@ -207,21 +207,15 @@ def main(argv: list[str] | None = None) -> int:
             sink.link_run_comments(run_id, comment_ids_for_run)
             logger.info("linked %d runs_comments", len(comment_ids_for_run))
 
-        embedding_client = None
-        if cfg.embeddings.enabled:
-            embedding_client = SentenceTransformerEmbeddingClient(
-                model_name=cfg.embeddings.model_name,
-                device=cfg.embeddings.device,
-                batch_size=cfg.embeddings.batch_size,
-            )
-            logger.info(
-                "embedding client ready model=%s device=%s batch=%s",
-                cfg.embeddings.model_name,
-                embedding_client.device,
-                cfg.embeddings.batch_size,
-            )
-
+        embedding_client = create_embedding_client(cfg.embeddings) if cfg.embeddings.enabled else None
         if embedding_client:
+            logger.info(
+                "embedding client ready provider=%s model=%s batch=%s dims=%s",
+                cfg.embeddings.provider,
+                cfg.embeddings.model_name,
+                cfg.embeddings.batch_size,
+                getattr(embedding_client, "dimensions", None),
+            )
             comments_by_post: dict[str, list[dict[str, object]]] = defaultdict(list)
             for comment in comments_batch:
                 link_id = comment.get("link_id")

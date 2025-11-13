@@ -4,14 +4,16 @@ from __future__ import annotations
 import argparse
 import logging
 from collections import defaultdict
+from dataclasses import replace
 from typing import Any
 
 from reddit_researcher.apis.supabase.client import make_supabase
 from reddit_researcher.apis.supabase.sink import upsert_post_embeddings_table
 from reddit_researcher.config.config import AppConfig, load_config
 from reddit_researcher.core.embeddings import (
-    SentenceTransformerEmbeddingClient,
+    create_embedding_client,
     build_embedding_row,
+    build_post_thread_text,
 )
 
 
@@ -198,21 +200,28 @@ def backfill_embeddings(args: argparse.Namespace) -> None:
 
     handle = make_supabase(cfg.supabase.url, cfg.supabase.key, cfg.supabase.schema)
     supabase_client = handle.client
-    model_name = args.model_name or cfg.embeddings.model_name
-    max_depth = cfg.embeddings.max_depth
-    max_comments = cfg.embeddings.max_comments
+    embeddings_cfg = cfg.embeddings
+    if args.model_name:
+        embeddings_cfg = replace(embeddings_cfg, model_name=args.model_name)
+    if not embeddings_cfg.enabled:
+        raise RuntimeError("Embeddings must be enabled in config to run backfill.")
+
+    model_name = embeddings_cfg.model_name
+    max_depth = embeddings_cfg.max_depth
+    max_comments = embeddings_cfg.max_comments
     if cfg.embeddings.pilot_run:
         logging.info("Embeddings pilot mode enabled: writing to %s", cfg.embeddings.table)
-    embedding_client = SentenceTransformerEmbeddingClient(
-        model_name=model_name,
-        device=cfg.embeddings.device,
-        batch_size=cfg.embeddings.batch_size,
-    )
+
+    embedding_client = create_embedding_client(embeddings_cfg, allow_disabled=True)
+    if embedding_client is None:
+        raise RuntimeError("Embedding client could not be constructed.")
+
     logging.info(
-        "SentenceTransformer client ready model=%s device=%s batch=%s",
+        "Embedding client ready provider=%s model=%s batch=%s dims=%s",
+        embeddings_cfg.provider,
         model_name,
-        embedding_client.device,
-        cfg.embeddings.batch_size,
+        embeddings_cfg.batch_size,
+        getattr(embedding_client, "dimensions", None),
     )
 
     offset = 0
@@ -259,32 +268,58 @@ def backfill_embeddings(args: argparse.Namespace) -> None:
 
         runs_by_post = _fetch_runs_for_posts(supabase_client, post_ids)
 
-        embedding_rows: list[dict[str, Any]] = []
+        contexts: list[tuple[dict[str, Any], list[dict[str, Any]], str | None, str]] = []
+        texts: list[str] = []
         for post in posts:
             post_id = post.get("id")
             if not isinstance(post_id, str) or not post_id:
                 continue
-            embedding_rows.append(
-                build_embedding_row(
+            comments = comments_by_post.get(post_id, [])
+            thread_text = build_post_thread_text(
+                post,
+                comments,
+                max_depth=max_depth,
+                max_comments=max_comments,
+                max_chars=embeddings_cfg.max_chars,
+            )
+            contexts.append(
+                (
                     post,
-                    comments_by_post.get(post_id, []),
-                    run_id=runs_by_post.get(post_id),
-                    model_name=model_name,
-                    embedding_client=embedding_client,
-                    max_depth=max_depth,
-                    max_comments=max_comments,
-                    max_chars=cfg.embeddings.max_chars,
+                    comments,
+                    runs_by_post.get(post_id),
+                    thread_text,
                 )
             )
+            texts.append(thread_text)
 
-        if args.dry_run:
-            logging.info("Dry run: prepared %s embeddings, skipping upsert.", len(embedding_rows))
+        if not contexts:
             continue
 
-        if embedding_rows:
-            upsert_post_embeddings_table(handle, cfg.embeddings.table, embedding_rows)
-            total_upserted += len(embedding_rows)
-            logging.info("Upserted %s embeddings (total=%s)", len(embedding_rows), total_upserted)
+        vectors = embedding_client.embed_texts(texts)
+
+        if args.dry_run:
+            logging.info(
+                "Dry run: prepared %s embeddings, skipping upsert.",
+                len(vectors),
+            )
+            continue
+
+        for (post, comments, run_id, thread_text), vector in zip(contexts, vectors):
+            row = build_embedding_row(
+                post,
+                comments,
+                run_id=run_id,
+                model_name=model_name,
+                embedding_client=None,
+                max_depth=max_depth,
+                max_comments=max_comments,
+                max_chars=embeddings_cfg.max_chars,
+                vector=vector,
+                thread_text=thread_text,
+            )
+            upsert_post_embeddings_table(handle, embeddings_cfg.table, [row])
+            total_upserted += 1
+        logging.info("Upserted %s embeddings (total=%s)", len(vectors), total_upserted)
 
     logging.info(
         "Backfill complete. processed_posts=%s total_upserted=%s",

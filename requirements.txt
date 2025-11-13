@@ -4,3 +4,4 @@ PyYAML
 tqdm
 supabase
 sentence-transformers
+openai

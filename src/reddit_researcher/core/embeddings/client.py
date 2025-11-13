@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 import logging
-from typing import Any, Protocol, Sequence
+from collections.abc import Sequence
+from typing import Any, Optional, Protocol
 
 from sentence_transformers import SentenceTransformer
 
@@ -104,19 +105,26 @@ def build_embedding_row(
     *,
     run_id: str | None,
     model_name: str,
-    embedding_client: EmbeddingClient,
+    embedding_client: Optional[EmbeddingClient],
     max_depth: int,
     max_comments: int,
     max_chars: int,
+    vector: Optional[Sequence[float]] = None,
+    thread_text: str | None = None,
 ) -> dict[str, Any]:
-    thread_text = build_post_thread_text(
-        post,
-        comments,
-        max_depth=max_depth,
-        max_comments=max_comments,
-        max_chars=max_chars,
-    )
-    vector = embedding_client.embed_texts([thread_text])[0]
+    if thread_text is None:
+        thread_text = build_post_thread_text(
+            post,
+            comments,
+            max_depth=max_depth,
+            max_comments=max_comments,
+            max_chars=max_chars,
+        )
+    if vector is None:
+        if embedding_client is None:
+            raise ValueError("embedding_client is required when vector is not provided")
+        vector = embedding_client.embed_texts([thread_text])[0]
+    vector_list = [float(value) for value in vector]
     return {
         "post_id": post.get("id"),
         "run_id": run_id,
@@ -127,7 +135,7 @@ def build_embedding_row(
         "score": post.get("score"),
         "num_comments": post.get("num_comments"),
         "text_for_embedding": thread_text,
-        "embedding": vector,
+        "embedding": vector_list,
     }
 
 
